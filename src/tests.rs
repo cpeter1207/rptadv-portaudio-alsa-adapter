@@ -5463,3 +5463,7 @@ fn stage_c_clock_reader_descriptor_contract_without_runtime_or_devices() {
         leases_before
     );
 }
+
+#[cfg(feature = "c5-native-split")]
+#[path = "tests/c5_native_split.rs"]
+mod c5_native_split;
