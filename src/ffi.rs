@@ -35,8 +35,9 @@ unsafe extern "C" {
     fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
 }
 
-/// Read the vDSO-backed monotonic clock without allocation or callback I/O.
-pub(crate) fn monotonic_ns() -> u64 {
+/// Read Linux CLOCK_MONOTONIC without allocation, project locks or device I/O.
+/// The OS chooses the clock path; this does not establish a hard cost bound.
+pub(crate) extern "C" fn monotonic_ns() -> u64 {
     monotonic_ns_with(clock_gettime)
 }
 
@@ -46,7 +47,13 @@ pub(crate) fn monotonic_ns_with(read: unsafe extern "C" fn(c_int, *mut Timespec)
     if unsafe { read(1, &mut time) } != 0 {
         return 0;
     }
-    time.seconds as u64 * 1_000_000_000 + time.nanoseconds as u64
+    if time.seconds < 0 || !(0..1_000_000_000).contains(&time.nanoseconds) {
+        return 0;
+    }
+    (time.seconds as u64)
+        .checked_mul(1_000_000_000)
+        .and_then(|seconds| seconds.checked_add(time.nanoseconds as u64))
+        .unwrap_or(0)
 }
 
 #[repr(C)]

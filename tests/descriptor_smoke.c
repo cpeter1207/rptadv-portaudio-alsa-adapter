@@ -28,6 +28,69 @@ _Static_assert(offsetof(struct rptadv_audio_adapter_descriptor,
 	       stream_create_with_output_timing) == sizeof(struct alpha4_descriptor_prefix),
 	       "timed constructor must append the published descriptor");
 
+/* Every published operation remains at its original supported-64-bit offset. */
+#define ASSERT_OPERATION_OFFSET(member, slot) \
+    _Static_assert(offsetof(struct rptadv_audio_adapter_descriptor, member) == \
+                   16 + 8 * (slot), #member " moved")
+ASSERT_OPERATION_OFFSET(stream_create, 0);
+ASSERT_OPERATION_OFFSET(stream_start, 1);
+ASSERT_OPERATION_OFFSET(stream_stop, 2);
+ASSERT_OPERATION_OFFSET(stream_get_stats, 3);
+ASSERT_OPERATION_OFFSET(stream_destroy, 4);
+ASSERT_OPERATION_OFFSET(mixer_create, 5);
+ASSERT_OPERATION_OFFSET(mixer_get_range_centibels, 6);
+ASSERT_OPERATION_OFFSET(mixer_get_centibels, 7);
+ASSERT_OPERATION_OFFSET(mixer_set_centibels, 8);
+ASSERT_OPERATION_OFFSET(mixer_destroy, 9);
+ASSERT_OPERATION_OFFSET(mixer_create_for_usb_interface, 10);
+ASSERT_OPERATION_OFFSET(mixer_get_range_steps, 11);
+ASSERT_OPERATION_OFFSET(mixer_get_steps, 12);
+ASSERT_OPERATION_OFFSET(mixer_set_steps, 13);
+ASSERT_OPERATION_OFFSET(mixer_get_normalized, 14);
+ASSERT_OPERATION_OFFSET(mixer_set_normalized, 15);
+ASSERT_OPERATION_OFFSET(mixer_get_switch, 16);
+ASSERT_OPERATION_OFFSET(mixer_set_switch, 17);
+ASSERT_OPERATION_OFFSET(usb_device_resolve, 18);
+ASSERT_OPERATION_OFFSET(usb_device_select, 19);
+ASSERT_OPERATION_OFFSET(stream_get_timing, 20);
+ASSERT_OPERATION_OFFSET(cm119_mixer_paths_resolve, 21);
+ASSERT_OPERATION_OFFSET(alsa_device_resolve, 22);
+ASSERT_OPERATION_OFFSET(stream_create_with_output_timing, 23);
+#undef ASSERT_OPERATION_OFFSET
+
+_Static_assert(sizeof(struct rptadv_audio_adapter_descriptor) == 216,
+               "checked reader must append the 208-byte timed prefix");
+_Static_assert(offsetof(struct rptadv_audio_adapter_descriptor, monotonic_now_ns) == 208,
+               "reader must follow the timed constructor");
+_Static_assert(RPTADV_AUDIO_ADAPTER_ABI_VERSION == 2, "descriptor ABI changed");
+
+/* Model old sized consumers, with canaries outside their copied prefix. */
+static void verify_old_prefix_copies(const void *descriptor)
+{
+    struct {
+        unsigned char prefix[192];
+        uint64_t sentinel;
+    } cm119 = { .sentinel = UINT64_C(0x123456789abcdef0) };
+    struct {
+        unsigned char prefix[200];
+        uint64_t sentinel;
+    } alsa = { .sentinel = UINT64_C(0x123456789abcdef0) };
+    struct {
+        unsigned char prefix[208];
+        uint64_t sentinel;
+    } timed = { .sentinel = UINT64_C(0x123456789abcdef0) };
+
+    memcpy(cm119.prefix, descriptor, sizeof(cm119.prefix));
+    memcpy(alsa.prefix, descriptor, sizeof(alsa.prefix));
+    memcpy(timed.prefix, descriptor, sizeof(timed.prefix));
+    assert(memcmp(cm119.prefix, descriptor, sizeof(cm119.prefix)) == 0);
+    assert(memcmp(alsa.prefix, descriptor, sizeof(alsa.prefix)) == 0);
+    assert(memcmp(timed.prefix, descriptor, sizeof(timed.prefix)) == 0);
+    assert(cm119.sentinel == UINT64_C(0x123456789abcdef0));
+    assert(alsa.sentinel == UINT64_C(0x123456789abcdef0));
+    assert(timed.sentinel == UINT64_C(0x123456789abcdef0));
+}
+
 _Static_assert(sizeof(struct rptadv_audio_output_timing) == 48,
 	       "timing record size must match the Rust repr(C) contract");
 _Static_assert(offsetof(struct rptadv_audio_output_timing, callback_monotonic_ns) == 16,
@@ -128,6 +191,20 @@ int main(void)
 	assert(descriptor->abi_version == RPTADV_AUDIO_ADAPTER_ABI_VERSION);
 	assert(descriptor->struct_size == sizeof(*descriptor));
 	assert(strcmp(descriptor->capability_name, "rptadv.portaudio-alsa-audio") == 0);
+	verify_old_prefix_copies(descriptor);
+	assert(descriptor->monotonic_now_ns != NULL);
+	{
+		unsigned char snapshot[216];
+		uint64_t first;
+		uint64_t second;
+
+		memcpy(snapshot, descriptor, sizeof(snapshot));
+		first = descriptor->monotonic_now_ns();
+		second = descriptor->monotonic_now_ns();
+		assert(first > 0);
+		assert(second >= first);
+		assert(memcmp(snapshot, descriptor, sizeof(snapshot)) == 0);
+	}
 	assert(descriptor->stream_create != NULL);
 	assert(descriptor->stream_create_with_output_timing != NULL);
 	assert(descriptor->stream_create_with_output_timing(&stream_config, NULL, NULL) ==

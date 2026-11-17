@@ -308,6 +308,8 @@ pub struct AdapterDescriptor {
     /// Optional ABI-2 tail: select the observational timed transmit contract.
     stream_create_with_output_timing:
         extern "C" fn(*const StreamConfig, TimedTransmitWorker, *mut *mut AudioStream) -> c_int,
+    /// Optional ABI-2 tail: checked current CLOCK_MONOTONIC nanoseconds; zero is Unknown.
+    monotonic_now_ns: extern "C" fn() -> u64,
 }
 
 // The descriptor is immutable function and data pointers that remain valid for
@@ -3194,6 +3196,7 @@ static DESCRIPTOR: AdapterDescriptor = AdapterDescriptor {
     cm119_mixer_paths_resolve,
     alsa_device_resolve,
     stream_create_with_output_timing,
+    monotonic_now_ns: ffi::monotonic_ns,
 };
 
 /// Return the immutable function table for ABI version two.

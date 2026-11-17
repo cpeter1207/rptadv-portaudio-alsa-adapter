@@ -5334,3 +5334,132 @@ fn mixer_controls_reject_null_handles_and_output_pointers() {
     );
     mixer_destroy(ptr::null_mut());
 }
+
+thread_local! {
+    static STAGE_C_CLOCK_VALUE: std::cell::Cell<(c_int, std::ffi::c_long, std::ffi::c_long)> =
+        const { std::cell::Cell::new((0, 0, 0)) };
+}
+
+fn stage_c_read_clock(status: c_int, seconds: std::ffi::c_long, nanos: std::ffi::c_long) -> u64 {
+    unsafe extern "C" fn scripted_clock(clock: c_int, time: *mut ffi::Timespec) -> c_int {
+        assert_eq!(clock, 1);
+        STAGE_C_CLOCK_VALUE.with(|value| {
+            let (status, seconds, nanoseconds) = value.get();
+            unsafe {
+                *time = ffi::Timespec {
+                    seconds,
+                    nanoseconds,
+                }
+            };
+            status
+        })
+    }
+    STAGE_C_CLOCK_VALUE.with(|value| value.set((status, seconds, nanos)));
+    ffi::monotonic_ns_with(scripted_clock)
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_os_error() {
+    assert_eq!(stage_c_read_clock(-1, 123, 456), 0);
+    assert_eq!(stage_c_read_clock(1, 123, 456), 0);
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_negative_seconds() {
+    assert_eq!(stage_c_read_clock(0, -1, 1), 0);
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_negative_nanoseconds() {
+    assert_eq!(stage_c_read_clock(0, 1, -1), 0);
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_nanoseconds_out_of_range() {
+    assert_eq!(stage_c_read_clock(0, 1, 1_000_000_000), 0);
+    assert_eq!(stage_c_read_clock(0, 1, std::ffi::c_long::MAX), 0);
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_multiply_overflow() {
+    assert_eq!(stage_c_read_clock(0, 18_446_744_074, 0), 0);
+    assert_eq!(stage_c_read_clock(0, std::ffi::c_long::MAX, 0), 0);
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_add_overflow() {
+    assert_eq!(stage_c_read_clock(0, 18_446_744_073, 709_551_616), 0);
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_zero_and_valid_boundaries() {
+    assert_eq!(stage_c_read_clock(0, 0, 0), 0);
+    assert_eq!(stage_c_read_clock(0, 0, 1), 1);
+    assert_eq!(stage_c_read_clock(0, 0, 999_999_999), 999_999_999);
+    assert_eq!(stage_c_read_clock(0, 1, 0), 1_000_000_000);
+    assert_eq!(stage_c_read_clock(0, 123, 456_789_012), 123_456_789_012);
+    assert_eq!(stage_c_read_clock(0, 18_446_744_073, 709_551_615), u64::MAX);
+}
+
+#[test]
+fn stage_c_clock_reader_numeric_contract_equality_and_no_global_watermark() {
+    assert_eq!(stage_c_read_clock(0, 123, 456), 123_000_000_456);
+    assert_eq!(stage_c_read_clock(0, 123, 456), 123_000_000_456);
+    // Regression qualification belongs to each consumer, not the raw provider.
+    assert_eq!(stage_c_read_clock(0, 122, 456), 122_000_000_456);
+}
+
+#[test]
+fn stage_c_clock_reader_descriptor_contract_without_runtime_or_devices() {
+    use std::mem::offset_of;
+    assert_eq!(size_of::<AdapterDescriptor>(), 216);
+    assert_eq!(
+        offset_of!(AdapterDescriptor, cm119_mixer_paths_resolve) + 8,
+        192
+    );
+    assert_eq!(offset_of!(AdapterDescriptor, alsa_device_resolve) + 8, 200);
+    assert_eq!(
+        offset_of!(AdapterDescriptor, stream_create_with_output_timing) + 8,
+        208
+    );
+    let runtime_before = PORTAUDIO_RUNTIME.get().map(|runtime| runtime as *const _);
+    let leases_before = DEVICE_LEASE_REGISTRY.get().map(|leases| leases as *const _);
+    let descriptor = rptadv_portaudio_alsa_adapter_descriptor();
+    assert_eq!(unsafe { (*descriptor).struct_size }, 216);
+    assert_eq!(unsafe { (*descriptor).abi_version }, 2);
+    assert_eq!(offset_of!(AdapterDescriptor, monotonic_now_ns), 208);
+    let reader = unsafe { (*descriptor).monotonic_now_ns };
+    let before = ffi::monotonic_ns();
+    let first = reader();
+    let second = reader();
+    let after = ffi::monotonic_ns();
+    assert!(before > 0);
+    assert!((before..=second).contains(&first));
+    assert!((first..=after).contains(&second));
+    assert_eq!(
+        PORTAUDIO_RUNTIME.get().map(|runtime| runtime as *const _),
+        runtime_before
+    );
+    assert_eq!(
+        DEVICE_LEASE_REGISTRY.get().map(|leases| leases as *const _),
+        leases_before
+    );
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let first = reader();
+                let second = reader();
+                assert!(first > 0);
+                assert!(second >= first);
+            });
+        }
+    });
+    assert_eq!(
+        PORTAUDIO_RUNTIME.get().map(|runtime| runtime as *const _),
+        runtime_before
+    );
+    assert_eq!(
+        DEVICE_LEASE_REGISTRY.get().map(|leases| leases as *const _),
+        leases_before
+    );
+}

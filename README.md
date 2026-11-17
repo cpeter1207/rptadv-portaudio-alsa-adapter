@@ -33,6 +33,31 @@ transmit workers as a Rust `cdylib` with ABI major 2. Release publication requir
 the full pull-request quality gate, including native Debian 13 amd64 and arm64
 package checks and 100% production line and branch coverage on amd64.
 
+## Current monotonic reader (unreleased)
+
+An optional ABI-2 descriptor field, `monotonic_now_ns(void)`, follows the
+existing timed constructor. Supported 64-bit descriptor extents remain 192
+bytes through CM119 resolution, 200 through ALSA resolution and 208 through
+the timed constructor; the reader extends the table to 216 bytes without
+moving any old field or changing ABI 2, symbol, capability or SONAME. A consumer
+must check that the entire field is advertised and its pointer is non-NULL.
+An absent reader remains unavailable; the ordinary constructor is unchanged.
+
+The reader returns checked current Linux CLOCK_MONOTONIC nanoseconds in the
+calling process's time namespace. Zero means unavailable, including OS failure,
+invalid seconds/nanoseconds, overflow or a true zero. Equal values are valid;
+each serial consumer owns any regression qualification, not the provider.
+Calls do not allocate, acquire project locks, initialize PortAudio or access a
+device, and may run concurrently without a stream. The existing callback-entry,
+callback-exit and xrun helper calls now share these numeric checks; valid
+readings and timing histories are otherwise unchanged.
+
+CLOCK_MONOTONIC excludes suspend and permits rate adjustments. These values
+supply neither a cross-process/namespace epoch nor a physical presentation or
+hard execution-time bound. This unreleased extension does not qualify any
+deployed cohort, change package versions or authorize consumer adoption;
+release/header/pin qualification remains a separate gate.
+
 ## Output timing observations (unreleased)
 
 The optional ABI-2 descriptor tail stream_create_with_output_timing selects

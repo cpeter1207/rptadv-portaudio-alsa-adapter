@@ -701,6 +701,21 @@ struct rptadv_audio_adapter_descriptor {
 		const struct rptadv_audio_stream_config *config,
 		rptadv_audio_timed_transmit_worker timed_worker,
 		struct rptadv_audio_stream **stream);
+	/**
+	 * @brief Optional ABI-2 tail reading current Linux CLOCK_MONOTONIC nanoseconds.
+	 *
+	 * Require struct_size to cover this entire field and a non-NULL pointer
+	 * before calling. Older providers may omit it. Zero means unavailable:
+	 * OS failure, invalid timespec, numeric overflow or a true zero reading.
+	 * Positive values use the calling process's Linux time namespace.
+	 * Equal readings are valid; regression state belongs to each consumer.
+	 * Concurrent calls need no stream, PortAudio initialization, allocation,
+	 * project lock or device access. No hard execution-time bound is supplied.
+	 * CLOCK_MONOTONIC excludes suspend and may have its rate adjusted. This
+	 * is software time, not a cross-namespace epoch or physical-age guarantee.
+	 * The descriptor and reader remain valid only while this DSO is retained.
+	 */
+	uint64_t (*monotonic_now_ns)(void);
 };
 
 /**
