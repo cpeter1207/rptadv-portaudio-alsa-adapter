@@ -392,3 +392,44 @@ fn zero_frame_callbacks_do_not_advance_accepted_span_history() {
     );
     assert_eq!(probe.records[1].unwrap().estimate_valid, 1);
 }
+
+/// Real registered callback/splitter; not the separately loaded native SDK.
+#[test]
+fn stage_c5_lock_callback_phases_are_zero() {
+    use crate::c5_locks as locks;
+    let _guard = lock_fake();
+    reset_fake_functions();
+    locks::reset(None);
+    locks::phase(locks::CONTROL, c5_lock_control_operations);
+    locks::covered();
+    let mut probe = TimingProbe::default();
+    let stream = locks::phase(locks::CONTROL, || timed_stream(&mut probe));
+    let mut output = [1.0; 5];
+    for (phase, frames, current) in [
+        (locks::FIRST, 2, 10.0),
+        (locks::WARM, 4, 11.0),
+        (locks::WARM, 5, 12.0),
+        (locks::FAULT, 5, 9.0),
+    ] {
+        assert_eq!(
+            locks::phase(phase, || invoke(
+                &mut output[..frames],
+                Some(&timestamp(current, current + 0.02)),
+                0
+            )),
+            ffi::PA_CONTINUE
+        );
+        locks::zero(phase);
+    }
+    assert_eq!(probe.frames[..9], [2, 2, 2, 2, 2, 1, 2, 2, 1]);
+    assert_eq!(probe.count, 9);
+    for record in probe.records[6..9].iter().flatten() {
+        assert_unknown(*record);
+    }
+    println!("C5_LOCK_CALLBACK component=adapter host_frames=2,4,5,5 chunks=2,2,2,2,2,1,2,2,1");
+    locks::phase(locks::CONTROL, || drop(stream));
+    locks::identity();
+    for phase in [locks::CONTROL, locks::FIRST, locks::WARM, locks::FAULT] {
+        locks::report(phase);
+    }
+}

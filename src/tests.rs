@@ -5467,3 +5467,64 @@ fn stage_c_clock_reader_descriptor_contract_without_runtime_or_devices() {
 #[cfg(feature = "c5-native-split")]
 #[path = "tests/c5_native_split.rs"]
 mod c5_native_split;
+
+#[test]
+fn stage_c5_lock_sites_have_real_positive_controls() {
+    let _guard = lock_fake();
+    reset_fake_functions();
+    crate::c5_locks::reset(None);
+    crate::c5_locks::phase(crate::c5_locks::CONTROL, c5_lock_control_operations);
+    crate::c5_locks::report(crate::c5_locks::CONTROL);
+    crate::c5_locks::covered();
+}
+
+fn c5_lock_control_operations() {
+    let lease = DeviceLease::acquire(1001, 1002).unwrap();
+    assert!(DeviceLease::acquire(1001, 1002).is_err());
+    drop(lease);
+    portaudio_acquire(&TEST_FUNCTIONS).unwrap();
+    portaudio_release(&TEST_FUNCTIONS);
+}
+
+#[test]
+fn stage_c5_lock_each_omitted_site_fails_control() {
+    let _guard = lock_fake();
+    reset_fake_functions();
+    crate::c5_locks::missing_site_controls(c5_lock_control_operations);
+}
+
+#[test]
+fn stage_c5_lock_poison_recovery_preserves_acquired_counts() {
+    use crate::c5_locks as locks;
+    let _guard = lock_fake();
+    reset_fake_functions();
+    struct ClearPoison;
+    impl Drop for ClearPoison {
+        fn drop(&mut self) {
+            device_lease_registry().clear_poison();
+            portaudio_runtime().clear_poison();
+        }
+    }
+    let _clear = ClearPoison;
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _guard = device_lease_registry().lock().unwrap();
+            panic!("C5 deliberate registry poison");
+        })
+        .is_err()
+    );
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _guard = portaudio_runtime().lock().unwrap();
+            panic!("C5 deliberate runtime poison");
+        })
+        .is_err()
+    );
+    locks::reset(None);
+    locks::phase(locks::CONTROL, c5_lock_control_operations);
+    locks::covered();
+    for count in locks::snapshot(locks::CONTROL) {
+        assert_eq!(count[0], count[2]);
+    }
+    locks::report(locks::CONTROL);
+}

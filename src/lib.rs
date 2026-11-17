@@ -11,6 +11,25 @@ mod ffi;
 mod pcm;
 mod timing;
 
+// Only the test expansion observes results; production expands to the original
+// lock expression. Both Ok and PoisonError contain an acquired guard. Keep the
+// caller's original expect/recovery and guard scope outside this expression.
+#[cfg(test)]
+macro_rules! c5_lock {
+    ($site:expr, $operation:expr) => {{
+        crate::c5_locks::attempt($site);
+        let result = $operation;
+        crate::c5_locks::acquired($site, result.is_err());
+        result
+    }};
+}
+#[cfg(not(test))]
+macro_rules! c5_lock {
+    ($site:expr, $operation:expr) => {
+        $operation
+    };
+}
+
 use std::cell::UnsafeCell;
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -931,8 +950,7 @@ struct DeviceLease {
 
 impl DeviceLease {
     fn acquire(input_device: PaDeviceIndex, output_device: PaDeviceIndex) -> Result<Self, c_int> {
-        let mut registry = device_lease_registry()
-            .lock()
+        let mut registry = c5_lock!(0, device_lease_registry().lock())
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if registry.claimed_devices.contains(&input_device)
             || registry.claimed_devices.contains(&output_device)
@@ -956,8 +974,7 @@ impl DeviceLease {
 
 impl Drop for DeviceLease {
     fn drop(&mut self) {
-        let mut registry = device_lease_registry()
-            .lock()
+        let mut registry = c5_lock!(1, device_lease_registry().lock())
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for device in &self.devices[..self.count] {
             registry.claimed_devices.remove(device);
@@ -966,9 +983,8 @@ impl Drop for DeviceLease {
 }
 
 fn portaudio_acquire(functions: &'static ffi::FunctionTable) -> Result<(), c_int> {
-    let mut runtime = portaudio_runtime()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime =
+        c5_lock!(2, portaudio_runtime().lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
     if runtime.references == 0 {
         let result = unsafe { (functions.portaudio.initialize)() };
         if result != ffi::PA_NO_ERROR {
@@ -986,9 +1002,8 @@ fn portaudio_acquire(functions: &'static ffi::FunctionTable) -> Result<(), c_int
 }
 
 fn portaudio_release(functions: &'static ffi::FunctionTable) {
-    let mut runtime = portaudio_runtime()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut runtime =
+        c5_lock!(3, portaudio_runtime().lock()).unwrap_or_else(|poisoned| poisoned.into_inner());
     if runtime.references == 0 || !std::ptr::eq(runtime.functions.unwrap_or(functions), functions) {
         return;
     }
@@ -3207,3 +3222,6 @@ pub extern "C" fn rptadv_portaudio_alsa_adapter_descriptor() -> *const AdapterDe
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod c5_locks;
