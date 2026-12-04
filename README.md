@@ -28,20 +28,19 @@ S16 Asterisk and CM119 boundaries.
 
 ## Status
 
-Unreleased candidate `0.2.0-alpha.5` packages separate input-paced receive and DAC-paced
+Release `0.2.0-alpha.5` packages separate input-paced receive and DAC-paced
 transmit workers as a Rust `cdylib` with ABI major 2. Release publication requires
 the full pull-request quality gate, including native Debian 13 amd64 and arm64
 package checks and 100% production line and branch coverage on amd64.
 
-## Output timing observations (unreleased)
+## Output timing observations
 
 The optional ABI-2 descriptor tail stream_create_with_output_timing selects
 one timed transmit worker instead of the ordinary worker. It reuses the existing
 stream configuration, transmit context, buffers and lifecycle. The ordinary
 constructor and all published prefix offsets are unchanged; SONAME and runtime
 package remain 2. Consumers adopting this operation must require the complete
-descriptor tail and the eventual alpha5 runtime/development release. No consumer
-is changed before that independently gated release.
+descriptor tail and the alpha5 or later runtime and development packages.
 
 Each worker receives a borrowed, sized observation for its own output span.
 PortAudio's currentTime and outputBufferDacTime share the backend's stream
@@ -247,7 +246,7 @@ only thin workflow callers.
 
 ## License
 
-GPL-2.0-only.  See [COPYING](COPYING).
+GPL-2.0-or-later.  See [COPYING](COPYING).
 
 The same status-delay calculation and repeated-currentTime behavior were
 confirmed in upstream PortAudio pa_stable_v190600_20161030 (commit
