@@ -1,9 +1,9 @@
 [package]
 name = "rptadv-portaudio-alsa-adapter"
-version = "0.2.0-alpha.5"
+version = "0.2.0-alpha.6"
 edition = "2024"
 rust-version = "1.85"
-license = "GPL-2.0-only"
+license = "GPL-2.0-or-later"
 description = "PortAudio and ALSA hardware adapter for rpt_advanced"
 repository = "https://github.com/cpeter1207/rptadv-portaudio-alsa-adapter"
 publish = false
